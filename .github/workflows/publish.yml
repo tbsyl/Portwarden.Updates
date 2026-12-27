@@ -1,0 +1,46 @@
+name: Sign server manifests
+on:
+  push:
+    branches: [main]
+    paths: [versions.txt]
+  schedule:
+    - cron: '17 4 * * 2'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish-manifests
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Sign and verify both channels
+        env:
+          MANIFEST_SIGNING_KEY: ${{ secrets.MANIFEST_SIGNING_KEY }}
+        run: node sign.mjs
+      - name: Create public version notices
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for version in $(cat versions.txt); do
+            tag="v$version"
+            if ! gh release view "$tag" > /dev/null 2>&1; then
+              options=()
+              if [[ "$version" == *-beta.* ]]; then options+=(--prerelease); fi
+              gh release create "$tag" "${options[@]}" --title "Portwarden Server $tag" \
+                --notes "Portwarden Server $tag ist verfügbar. Bitte vor dem Upgrade eine Sicherung erstellen und die Betriebsanleitung beachten. Docker-Installationen werden außerhalb der Serverkonsole aktualisiert."
+            fi
+          done
+      - name: Publish signed files
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- stable.json beta.json
+          git commit -m 'chore(feed): refresh signed server manifests'
+          git push origin HEAD:main
